@@ -3,7 +3,9 @@ package handler
 import (
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +33,7 @@ func (h *Handler) nodeWeightUpdate(w http.ResponseWriter, r *http.Request) {
 		InstanceID       string      `json:"instanceId"`
 		DisplayName      string      `json:"displayName"`
 		Remark           string      `json:"remark"`
+		IntranetIP       string      `json:"intranetIp"`
 		Weight           int         `json:"weight"`
 		PortRange        string      `json:"portRange"`
 		ExpiryTime       interface{} `json:"expiryTime"`
@@ -62,6 +65,9 @@ func (h *Handler) nodeWeightUpdate(w http.ResponseWriter, r *http.Request) {
 
 	instanceID := strings.TrimSpace(req.InstanceID)
 	portRange := strings.TrimSpace(req.PortRange)
+	// 内网 IP 由管理员手工维护（公网 IP 由 agent 自动上报），
+	// 一旦填写即作为该实例的首选通信地址，留空则回退公网 IP。
+	intranetIP := strings.TrimSpace(req.IntranetIP)
 	trafficLimitMode := 1
 	if req.TrafficLimitMode != nil {
 		trafficLimitMode = *req.TrafficLimitMode
@@ -92,6 +98,10 @@ func (h *Handler) nodeWeightUpdate(w http.ResponseWriter, r *http.Request) {
 			response.WriteJSON(w, response.ErrDefault("实例备注不能超过 200 个字符"))
 			return
 		}
+		if err := validateNodeInstanceIntranetIP(intranetIP); err != nil {
+			response.WriteJSON(w, response.ErrDefault(err.Error()))
+			return
+		}
 		renewalCycle := normalizeNodeRenewalCycle(asString(req.RenewalCycle))
 		expiryTime := asInt64(req.ExpiryTime, 0)
 		if (renewalCycle != "" && expiryTime <= 0) || (renewalCycle == "" && expiryTime > 0) {
@@ -115,7 +125,7 @@ func (h *Handler) nodeWeightUpdate(w http.ResponseWriter, r *http.Request) {
 		if expiryTime > 0 {
 			expiryInput = expiryTime
 		}
-		if err := h.repo.UpdateNodeInstanceProfile(req.NodeID, instanceID, req.DisplayName, req.Remark, req.Weight, portRange, expiryInput, renewalCycle, flowResetTime, req.TrafficLimit, trafficLimitMode, req.TrafficRatio, time.Now().UnixMilli()); err != nil {
+		if err := h.repo.UpdateNodeInstanceProfile(req.NodeID, instanceID, req.DisplayName, req.Remark, req.Weight, portRange, expiryInput, renewalCycle, flowResetTime, req.TrafficLimit, trafficLimitMode, req.TrafficRatio, intranetIP, time.Now().UnixMilli()); err != nil {
 			response.WriteJSON(w, response.Err(-2, err.Error()))
 			return
 		}
@@ -147,6 +157,7 @@ func (h *Handler) nodeWeightUpdate(w http.ResponseWriter, r *http.Request) {
 		"instanceId":       instanceID,
 		"displayName":      strings.TrimSpace(req.DisplayName),
 		"remark":           strings.TrimSpace(req.Remark),
+		"intranetIp":       intranetIP,
 		"weight":           req.Weight,
 		"portRange":        portRange,
 		"expiryTime":       asInt64(req.ExpiryTime, 0),
@@ -205,3 +216,26 @@ func validateNodeWeightInstancePortRange(value string) error {
 	}
 	return nil
 }
+
+// validateNodeInstanceIntranetIP 校验实例内网 IP：允许留空，允许 IPv4 字面量或域名。
+func validateNodeInstanceIntranetIP(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if len(value) > 253 {
+		return errors.New("内网地址长度不能超过 253 个字符")
+	}
+	if ip := net.ParseIP(value); ip != nil {
+		if ip.To4() == nil {
+			return errors.New("内网 IP 仅支持 IPv4 地址或域名")
+		}
+		return nil
+	}
+	if !nodeInstanceHostnamePattern.MatchString(value) {
+		return errors.New("请输入有效的内网 IPv4 地址或域名")
+	}
+	return nil
+}
+
+var nodeInstanceHostnamePattern = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)

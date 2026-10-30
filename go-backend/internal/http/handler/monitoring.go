@@ -621,6 +621,7 @@ type monitorNodeInstanceGroupMember struct {
 	DisplayName                  string  `json:"displayName"`
 	Remark                       string  `json:"remark"`
 	Hostname                     string  `json:"hostname"`
+	IntranetIP                   string  `json:"intranetIp"`
 	PublicIPV4                   string  `json:"publicIpV4"`
 	PublicIPV6                   string  `json:"publicIpV6"`
 	IPV4Region                   string  `json:"publicIpV4Region"`
@@ -781,6 +782,7 @@ func (h *Handler) monitorNodeInstanceGroupsHandler(w http.ResponseWriter, r *htt
 			DisplayName:                  strings.TrimSpace(row.DisplayName),
 			Remark:                       strings.TrimSpace(row.Remark),
 			Hostname:                     row.Hostname,
+			IntranetIP:                   row.IntranetIP,
 			PublicIPV4:                   row.PublicIPV4,
 			PublicIPV6:                   row.PublicIPV6,
 			IPV4Region:                   v4Region.Region,

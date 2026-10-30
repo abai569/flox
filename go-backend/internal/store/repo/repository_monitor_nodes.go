@@ -17,6 +17,7 @@ type MonitorNodeInstanceGroupRow struct {
 	DisplayName                  string  `gorm:"column:display_name"`
 	Remark                       string  `gorm:"column:remark"`
 	Hostname                     string  `gorm:"column:hostname"`
+	IntranetIP                   string  `gorm:"column:intranet_ip"`
 	PublicIPV4                   string  `gorm:"column:public_ip_v4"`
 	PublicIPV6                   string  `gorm:"column:public_ip_v6"`
 	Status                       int     `gorm:"column:status"`
@@ -106,6 +107,7 @@ func (r *Repository) ListMonitorNodeInstanceGroups(nodeIDs []int64, includeRemot
 			COALESCE(nsi.display_name, '') AS display_name,
 			COALESCE(nsi.remark, '') AS remark,
 			COALESCE(nsi.hostname, '') AS hostname,
+			COALESCE(nsi.intranet_ip, '') AS intranet_ip,
 			COALESCE(nsi.public_ip_v4, '') AS public_ip_v4,
 			COALESCE(nsi.public_ip_v6, '') AS public_ip_v6,
 			nsi.status AS status,

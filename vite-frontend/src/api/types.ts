@@ -807,6 +807,7 @@ export interface MonitorNodeInstanceGroupMemberApiItem {
   displayName?: string;
   remark?: string;
   hostname?: string;
+  intranetIp?: string;
   publicIpV4?: string;
   publicIpV6?: string;
   publicIpV4Region?: string;

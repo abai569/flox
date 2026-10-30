@@ -174,6 +174,7 @@ export const updateNodeInstanceProfile = (data: {
   instanceId: string;
   displayName: string;
   remark?: string;
+  intranetIp?: string;
   weight: number;
   portRange: string;
   expiryTime?: number | null;

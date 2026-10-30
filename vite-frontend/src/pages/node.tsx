@@ -949,6 +949,7 @@ export default function NodePage() {
   const [instanceConfigForm, setInstanceConfigForm] = useState({
     displayName: "",
     remark: "",
+    intranetIp: "",
     portRange: "",
     renewalCycle: "",
     expiryDate: "",
@@ -2396,6 +2397,7 @@ export default function NodePage() {
     setInstanceConfigForm({
       displayName: member.displayName?.trim() || "",
       remark: member.remark?.trim() || "",
+      intranetIp: member.intranetIp?.trim() || "",
       portRange: member.portRange?.trim() || "",
       renewalCycle:
         renewalCycle === "halfyear"
@@ -2425,6 +2427,7 @@ export default function NodePage() {
     const usedTrafficGB = Number(instanceConfigForm.usedTraffic || 0);
     const displayName = instanceConfigForm.displayName.trim();
     const remark = instanceConfigForm.remark.trim();
+    const intranetIp = instanceConfigForm.intranetIp.trim();
     const portRange =
       instanceConfigForm.portRange.trim() || DEFAULT_INSTANCE_PORT_RANGE;
 
@@ -2435,6 +2438,15 @@ export default function NodePage() {
     }
     if (remark.length > 200) {
       toast.error("实例备注不能超过 200 个字符");
+
+      return;
+    }
+    if (
+      intranetIp &&
+      !validateIpv4Literal(intranetIp) &&
+      !validateHostname(intranetIp)
+    ) {
+      toast.error("请输入有效的内网 IPv4 地址或域名");
 
       return;
     }
@@ -2516,6 +2528,7 @@ export default function NodePage() {
         instanceId: instanceConfigTarget.instanceId,
         displayName,
         remark,
+        intranetIp,
         weight:
           instanceConfigForm.weight.trim() === ""
             ? 1
@@ -6364,6 +6377,33 @@ export default function NodePage() {
                         remark: e.target.value,
                       }))
                     }
+                  />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <Input
+                    description="可选：建议填写内网IPv4或对应解析域名，可留空"
+                    label="内网IP"
+                    placeholder="例如 192.168.1.10"
+                    value={instanceConfigForm.intranetIp}
+                    variant="bordered"
+                    onChange={(e) =>
+                      setInstanceConfigForm((prev) => ({
+                        ...prev,
+                        intranetIp: e.target.value,
+                      }))
+                    }
+                  />
+                  <Input
+                    description="实例公网 IP 由 Agent 自动上报，无需手动填写"
+                    label="公网IP（自动获取）"
+                    readOnly
+                    placeholder="等待 Agent 上报"
+                    value={
+                      instanceConfigTarget?.publicIpV4 ||
+                      instanceConfigTarget?.publicIpV6 ||
+                      ""
+                    }
+                    variant="bordered"
                   />
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
