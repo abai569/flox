@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -16,14 +15,15 @@ import (
 // instance_id while the old one is still registered.
 const AutoMergeDuplicateInstancesConfigKey = "auto_merge_duplicate_instances"
 
-// duplicateMergeOfflineAfter is how long an old instance must have been offline
-// before it becomes eligible for automatic merging.
-const duplicateMergeOfflineAfter = 10 * time.Minute
-
 // MergeDuplicateNodeInstances merges a stale duplicate instance of the same
-// physical node (matching hostname + public IP) into the given instance and
-// removes the stale row. It is intended to run once when a new instance first
-// appears; it is a no-op when matching is ambiguous or disabled.
+// physical node (same public IP) into the given instance and removes the stale
+// row. It is intended to run once when a new instance first appears; it is a
+// no-op when matching is ambiguous or disabled.
+//
+// 匹配规则以公网 IP 为准（v4 优先，其次 v6）：服务器公网 v4 一般固定，重装
+// 系统重新对接后 IP 不变即可自动找回旧实例并继承配置。不再要求 hostname 相同、
+// 不要求旧实例离线满 10 分钟（离线/在线均可），由“候选必须唯一”兜底防止误合并
+//（同机多实例、多台机器共享出口 IP 时会因多候选放弃合并）。
 func (r *Repository) MergeDuplicateNodeInstances(nodeID int64, instanceID string) ([]string, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("repository not initialized")
@@ -43,18 +43,15 @@ func (r *Repository) MergeDuplicateNodeInstances(nodeID int64, instanceID string
 		}
 		return nil, err
 	}
-	hostname := strings.TrimSpace(current.Hostname)
 	ipv4 := strings.TrimSpace(current.PublicIPV4)
 	ipv6 := strings.TrimSpace(current.PublicIPV6)
-	// 缺少 hostname 或公网 IP 时无法安全判定"同一台机器"，直接放弃。
-	if hostname == "" || (ipv4 == "" && ipv6 == "") {
+	// 新实例还没有公网 IP 时无法判定"同一台机器"，直接放弃。
+	if ipv4 == "" && ipv6 == "" {
 		return nil, nil
 	}
 
-	cutoff := time.Now().Add(-duplicateMergeOfflineAfter).UnixMilli()
 	query := r.db.Model(&model.NodeInstance{}).
-		Where("node_id = ? AND instance_id <> ? AND status = 0 AND last_seen_at < ?", nodeID, instanceID, cutoff).
-		Where("TRIM(hostname) = ?", hostname)
+		Where("node_id = ? AND instance_id <> ?", nodeID, instanceID)
 	if ipv4 != "" {
 		query = query.Where("TRIM(public_ip_v4) = ?", ipv4)
 	} else {
@@ -64,7 +61,7 @@ func (r *Repository) MergeDuplicateNodeInstances(nodeID int64, instanceID string
 	if err := query.Find(&candidates).Error; err != nil {
 		return nil, err
 	}
-	// 只处理唯一匹配；多条同名同 IP 的异常情况跳过并记录，避免误合并。
+	// 只处理唯一匹配；多条同 IP 的异常情况跳过并记录，避免误合并。
 	if len(candidates) != 1 {
 		if len(candidates) > 1 {
 			log.Printf("[instance dedup] node=%d instance=%s skipped: %d stale candidates", nodeID, instanceID, len(candidates))

@@ -97,6 +97,7 @@ interface ChainTunnel {
   inx?: number;
   port?: number;
   connectIpType?: string;
+  instancePorts?: string;
 }
 interface BestExitStateItem {
   ownerNodeId: number;
@@ -1233,12 +1234,54 @@ export default function TunnelPage() {
   };
   // 🎯 多端口支持：格式化端口数组为显示文本
   // 出口连接端口输入框不再自动填充逗号，让用户手动输入
+  // 提取节点上按实例顺序分配的端口列表（兼容 "实例ID=端口,..." 与 "端口,端口" 两种格式）
+  const nodeInstancePortList = (n: any): number[] => {
+    const raw = (n?.instancePorts || "").toString().trim();
+
+    if (!raw) return [];
+
+    const ports: number[] = [];
+
+    raw.split(",").forEach((part: string) => {
+      const seg = part.trim();
+
+      if (!seg) return;
+
+      const eq = seg.indexOf("=");
+      const num = parseInt(eq >= 0 ? seg.slice(eq + 1) : seg, 10);
+
+      if (Number.isFinite(num) && num > 0) ports.push(num);
+    });
+
+    return ports;
+  };
   const formatOutNodePortsToDisplay = (
     outNodes?: typeof form.outNodeId,
   ): string => {
     const nodes = outNodes || form.outNodeId || [];
 
     if (!nodes || nodes.length === 0) return "";
+    const hasInstancePorts = nodes.some(
+      (n: any) => nodeInstancePortList(n).length > 0,
+    );
+
+    if (hasInstancePorts) {
+      // 实例各自端口：按实例顺序全部展示（端口1,端口2,端口3）
+      const ports: string[] = [];
+
+      nodes.forEach((n: any) => {
+        const inst = nodeInstancePortList(n);
+
+        if (inst.length > 0) {
+          inst.forEach((p) => ports.push(String(p)));
+        } else {
+          ports.push(n.port > 0 ? n.port.toString() : "");
+        }
+      });
+
+      return ports.join(",");
+    }
+
     const ports = nodes.map((n: any) => (n.port > 0 ? n.port.toString() : ""));
 
     if (ports.every((p) => p === "")) return "";
@@ -1263,6 +1306,18 @@ export default function TunnelPage() {
     setForm((prev) => {
       const outNodes = prev.outNodeId || [];
 
+      if (outNodes.length === 1) {
+        // 单出口节点多实例：所有端口按实例顺序生效
+        return {
+          ...prev,
+          outNodeId: outNodes.map((node) => ({
+            ...node,
+            port: ports[0] > 0 ? ports[0] : undefined,
+            instancePorts: ports.length > 0 ? ports.join(",") : "",
+          })),
+        };
+      }
+
       return {
         ...prev,
         outNodeId: outNodes.map((node, idx) => ({
@@ -1275,6 +1330,27 @@ export default function TunnelPage() {
   // 🎯 多端口支持：格式化转发链端口为显示文本
   const formatChainPortsToDisplay = (chainGroup: ChainTunnel[]): string => {
     if (!chainGroup || chainGroup.length === 0) return "";
+    const hasInstancePorts = chainGroup.some(
+      (n: any) => nodeInstancePortList(n).length > 0,
+    );
+
+    if (hasInstancePorts) {
+      // 实例各自端口：按实例顺序全部展示（端口1,端口2,端口3）
+      const ports: string[] = [];
+
+      chainGroup.forEach((n: any) => {
+        const inst = nodeInstancePortList(n);
+
+        if (inst.length > 0) {
+          inst.forEach((p) => ports.push(String(p)));
+        } else {
+          ports.push(n.port > 0 ? n.port.toString() : "");
+        }
+      });
+
+      return ports.join(",");
+    }
+
     const ports = chainGroup.map((n: any) =>
       n.port > 0 ? n.port.toString() : "",
     );
@@ -1302,6 +1378,17 @@ export default function TunnelPage() {
     setForm((prev) => {
       const chainNodes = [...(prev.chainNodes || [])];
       const currentGroup = chainNodes[groupIndex] || [];
+
+      if (currentGroup.length === 1) {
+        // 单节点多实例：所有端口按实例顺序生效
+        chainNodes[groupIndex] = currentGroup.map((node) => ({
+          ...node,
+          port: ports[0] > 0 ? ports[0] : undefined,
+          instancePorts: ports.length > 0 ? ports.join(",") : "",
+        }));
+
+        return { ...prev, chainNodes };
+      }
 
       chainNodes[groupIndex] = currentGroup.map((node, idx) => ({
         ...node,
@@ -1508,7 +1595,14 @@ export default function TunnelPage() {
       if (group.length === 0) continue;
 
       const portValue = formatChainPortsToDisplay(group);
-      const portError = validatePorts(portValue, group.length);
+      const instancePortCount = group.reduce(
+        (sum, n) => sum + nodeInstancePortList(n).length,
+        0,
+      );
+      const portError = validatePorts(
+        portValue,
+        instancePortCount > 0 ? instancePortCount : group.length,
+      );
 
       if (portError) {
         toast.error(`转发链第${i + 1}跳：${portError}`);
@@ -1533,7 +1627,14 @@ export default function TunnelPage() {
 
     if (outNodes.length > 0) {
       const outPortValue = formatOutNodePortsToDisplay(outNodes);
-      const outPortError = validatePorts(outPortValue, outNodes.length);
+      const outInstancePortCount = outNodes.reduce(
+        (sum, n) => sum + nodeInstancePortList(n).length,
+        0,
+      );
+      const outPortError = validatePorts(
+        outPortValue,
+        outInstancePortCount > 0 ? outInstancePortCount : outNodes.length,
+      );
 
       if (outPortError) {
         toast.error(`出口节点：${outPortError}`);
