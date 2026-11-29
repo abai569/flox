@@ -677,25 +677,26 @@ func (h *Handler) resetMonthlyFlow(now time.Time) {
 	}
 }
 
-func (h *Handler) resetNodeMonthlyTraffic(now time.Time) {
-	if h == nil || h.repo == nil {
-		return
-	}
+// nodeInstanceResetTarget 描述一个实例本周期需要归零的目标，dayMs 为该实例被选中的归零日时间戳。
+type nodeInstanceResetTarget struct {
+	inst    repo.NodeInstanceTrafficResetDue
+	dayMs   int64
+	monthly bool
+}
 
+func nodeInstanceResetTargetKey(nodeID int64, instanceID string) string {
+	return fmt.Sprintf("%d:%s", nodeID, instanceID)
+}
+
+// collectNodeInstanceResetTargets 收集当前所有需要归零的实例（月度补跑 + 周期边界）。
+// 定时任务与节点上线补跑共用这一套判定，保证两边规则一致。
+func (h *Handler) collectNodeInstanceResetTargets(now time.Time) map[string]nodeInstanceResetTarget {
 	currentDay := now.Day()
 	lastDay := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, now.Location()).Day()
-	actorUserID := int64(1)
-	actorUserName := "system"
-	nowMs := now.UnixMilli()
+	targets := make(map[string]nodeInstanceResetTarget)
 
 	// 月度累计模式：从 1 号跑到今天，补跑因面板宕机/任务被跳过漏掉的归零日。
-	// 每个实例只会在 flow_reset_time 匹配的那天被选中，当天的去重由 node_traffic_reset_log 保证。
-	// resetTargetDay 记录每个实例被选中的归零日时间戳，用于 UpdateNodeInstanceFlowLastResetAt 对齐去重。
-	type resetTarget struct {
-		inst    repo.NodeInstanceTrafficResetDue
-		dayMs   int64
-	}
-	resetTargets := make(map[string]resetTarget)
+	// 每个实例只会在 flow_reset_time 匹配的那天被选中，当天的去重由 flow_last_reset_at 保证。
 	for day := 1; day <= currentDay; day++ {
 		dayStart := time.Date(now.Year(), now.Month(), day, 0, 0, 1, 0, now.Location())
 		dayEnd := dayStart.AddDate(0, 0, 1)
@@ -706,11 +707,11 @@ func (h *Handler) resetNodeMonthlyTraffic(now time.Time) {
 			continue
 		}
 		for _, inst := range instances {
-			key := fmt.Sprintf("%d:%s", inst.NodeID, inst.InstanceID)
-			resetTargets[key] = resetTarget{inst: inst, dayMs: dayStart.UnixMilli()}
+			targets[nodeInstanceResetTargetKey(inst.NodeID, inst.InstanceID)] = nodeInstanceResetTarget{
+				inst: inst, dayMs: dayStart.UnixMilli(), monthly: true,
+			}
 		}
 	}
-	monthlyCount := len(resetTargets)
 
 	// 周期累计模式：只检查今天是否在续费周期边界上。
 	dayStartCycle := time.Date(now.Year(), now.Month(), currentDay, 0, 0, 1, 0, now.Location())
@@ -721,14 +722,85 @@ func (h *Handler) resetNodeMonthlyTraffic(now time.Time) {
 	} else {
 		for _, inst := range cycleCandidates {
 			if nodeInstanceCycleResetDue(inst.ExpiryTime, inst.RenewalCycle, now) {
-				key := fmt.Sprintf("%d:%s", inst.NodeID, inst.InstanceID)
-				resetTargets[key] = resetTarget{inst: inst, dayMs: dayStartCycle.UnixMilli()}
+				targets[nodeInstanceResetTargetKey(inst.NodeID, inst.InstanceID)] = nodeInstanceResetTarget{
+					inst: inst, dayMs: dayStartCycle.UnixMilli(), monthly: false,
+				}
 			}
+		}
+	}
+	return targets
+}
+
+// finalizeNodeInstanceFlowReset 统一处理归零成功后的收尾：去重标记、审计日志、通知掩码、路由恢复与推送。
+// 定时任务与上线补跑共用，避免两条路径行为不一致。
+func (h *Handler) finalizeNodeInstanceFlowReset(inst repo.NodeInstanceTrafficResetDue, dayMs, nowMs int64, reason string) {
+	nodeID, instanceID := inst.NodeID, inst.InstanceID
+
+	// 记录本周期归零时间，作为下次归零的去重依据。
+	// 用该实例被选中的归零日时间戳（而非实际执行时间），确保与查询的归零日范围对齐，
+	// 避免补跑后 flow_last_reset_at 落在非归零日导致后续每天都被重复选中。
+	if err := h.repo.UpdateNodeInstanceFlowLastResetAt(nodeID, instanceID, dayMs); err != nil {
+		log.Printf("WARN: update node %d instance %s flow_last_reset_at failed: %v", nodeID, instanceID, err)
+	}
+
+	instanceName := inst.DisplayName
+	if strings.TrimSpace(instanceName) == "" && inst.DisplayIndex > 0 {
+		instanceName = fmt.Sprintf("实例 %d", inst.DisplayIndex)
+	}
+	logName := inst.NodeName
+	if strings.TrimSpace(instanceName) != "" {
+		logName += " / " + instanceName
+	}
+
+	_ = h.repo.CreateNodeTrafficResetLog(&repo.NodeTrafficResetLogCreateParams{
+		NodeID:        nodeID,
+		NodeName:      inst.NodeName,
+		InstanceID:    instanceID,
+		InstanceName:  instanceName,
+		ResetTime:     nowMs,
+		OperatorID:    1,
+		OperatorName:  "system",
+		Reason:        reason,
+		InFlowBefore:  inst.PeriodNetInBytes,
+		OutFlowBefore: inst.PeriodNetOutBytes,
+	})
+
+	_ = h.repo.UpdateNodeInstanceTrafficNotifiedMask(nodeID, instanceID, 0)
+
+	// 如果实例因流量超限被暂停（weight=0），归零后自动恢复路由。
+	resumeChanged, resumeErr := h.repo.ResumeNodeInstanceRouting(nodeID, instanceID, nowMs)
+	if resumeErr != nil {
+		log.Printf("WARN: auto-reset 后恢复节点 %d 实例 %s 路由失败: %v", nodeID, instanceID, resumeErr)
+	} else if resumeChanged {
+		h.deleteNodeInstanceTrafficCacheEntry(nodeID, instanceID)
+		go func(id int64) {
+			if err := h.redeployNodeRuntime(id); err != nil {
+				log.Printf("WARN: auto-reset 后重新部署节点 %d 失败: %v", id, err)
+			}
+		}(nodeID)
+	}
+
+	h.sendBotNotification(func(bot *telegram.Bot) {
+		bot.SendNodeTrafficReset(logName, reason)
+	})
+}
+
+func (h *Handler) resetNodeMonthlyTraffic(now time.Time) {
+	if h == nil || h.repo == nil {
+		return
+	}
+
+	nowMs := now.UnixMilli()
+	resetTargets := h.collectNodeInstanceResetTargets(now)
+	monthlyCount := 0
+	for _, target := range resetTargets {
+		if target.monthly {
+			monthlyCount++
 		}
 	}
 
 	if len(resetTargets) == 0 {
-		log.Printf("[节点实例流量归零] 本月无需归零的实例 (currentDay=%d)", currentDay)
+		log.Printf("[节点实例流量归零] 本月无需归零的实例 (currentDay=%d)", now.Day())
 		return
 	}
 
@@ -740,74 +812,56 @@ func (h *Handler) resetNodeMonthlyTraffic(now time.Time) {
 	for _, target := range resetTargets {
 		inst := target.inst
 		if err := h.resetNodeInstanceTrafficWithRetry(inst.NodeID, inst.InstanceID); err != nil {
-			log.Printf("WARN: auto-reset node %d instance %s traffic failed after retries: %v", inst.NodeID, inst.InstanceID, err)
+			// 节点 0 点不在线是常见情况（如双机定时切换），属预期内。
+			// 失败不再每天推送 Telegram 告警，只记录日志；改由节点上线钩子补跑归零。
+			log.Printf("WARN: auto-reset node %d instance %s traffic failed after retries: %v (等待节点上线后补跑)",
+				inst.NodeID, inst.InstanceID, err)
 			failCount++
-			resetErr := err
-			resetLabel := nodeInstanceResetLabel(inst)
-			nodeName := inst.NodeName
-			h.sendBotNotification(func(bot *telegram.Bot) {
-				bot.SendCategoryAlert(telegram.GroupNode, telegram.EventNodeTrafficReset, "节点实例归零失败",
-					fmt.Sprintf("节点：%s\n实例：%s\n错误：%s\n下次自动补跑：次日 00:00", nodeName, resetLabel, resetErr.Error()))
-			})
 			continue
 		}
 		successCount++
-
-		// 记录本周期归零时间，作为下次归零的去重依据。
-		// 用该实例被选中的归零日时间戳（而非实际执行时间），确保与 NOT EXISTS 查询的归零日范围对齐，
-		// 避免补跑后 flow_last_reset_at 落在非归零日导致后续每天都被重复选中。
-		if err := h.repo.UpdateNodeInstanceFlowLastResetAt(inst.NodeID, inst.InstanceID, target.dayMs); err != nil {
-			log.Printf("WARN: update node %d instance %s flow_last_reset_at failed: %v", inst.NodeID, inst.InstanceID, err)
-		}
-
-		instanceName := inst.DisplayName
-		if strings.TrimSpace(instanceName) == "" && inst.DisplayIndex > 0 {
-			instanceName = fmt.Sprintf("实例 %d", inst.DisplayIndex)
-		}
-		logName := inst.NodeName
-		if strings.TrimSpace(instanceName) != "" {
-			logName += " / " + instanceName
-		}
-
-		_ = h.repo.CreateNodeTrafficResetLog(&repo.NodeTrafficResetLogCreateParams{
-			NodeID:        inst.NodeID,
-			NodeName:      inst.NodeName,
-			InstanceID:    inst.InstanceID,
-			InstanceName:  instanceName,
-			ResetTime:     nowMs,
-			OperatorID:    actorUserID,
-			OperatorName:  actorUserName,
-			Reason:        "自动周期归零",
-			InFlowBefore:  inst.PeriodNetInBytes,
-			OutFlowBefore: inst.PeriodNetOutBytes,
-		})
-
-		_ = h.repo.UpdateNodeInstanceTrafficNotifiedMask(inst.NodeID, inst.InstanceID, 0)
-
-		// 如果实例因流量超限被暂停（weight=0），归零后自动恢复路由。
-		resumeChanged, resumeErr := h.repo.ResumeNodeInstanceRouting(inst.NodeID, inst.InstanceID, nowMs)
-		if resumeErr != nil {
-			log.Printf("WARN: auto-reset 后恢复节点 %d 实例 %s 路由失败: %v", inst.NodeID, inst.InstanceID, resumeErr)
-		} else if resumeChanged {
-			h.deleteNodeInstanceTrafficCacheEntry(inst.NodeID, inst.InstanceID)
-			go func(nodeID int64) {
-				if err := h.redeployNodeRuntime(nodeID); err != nil {
-					log.Printf("WARN: auto-reset 后重新部署节点 %d 失败: %v", nodeID, err)
-				}
-			}(inst.NodeID)
-		}
-
-		h.sendBotNotification(func(bot *telegram.Bot) {
-			bot.SendNodeTrafficReset(logName, "自动周期归零")
-		})
+		h.finalizeNodeInstanceFlowReset(inst, target.dayMs, nowMs, "自动周期归零")
 	}
 
-	log.Printf("[节点实例流量归零] 完成：成功 %d，失败 %d", successCount, failCount)
+	log.Printf("[节点实例流量归零] 完成：成功 %d，失败 %d（失败实例将在上线后补跑）", successCount, failCount)
+}
+
+// resetNodeInstanceTrafficOnReconnect 在实例重新上线后补跑本周期归零。
+// 场景：节点 0 点定时离线导致自动归零失败，客户即使手动归零也可能因为去重标记未更新而反复告警。
+// 这里在实例上线时检查是否仍缺本周期归零，成功则销账，避免每天刷屏。
+func (h *Handler) resetNodeInstanceTrafficOnReconnect(nodeID int64, instanceID string) {
+	if h == nil || h.repo == nil || strings.TrimSpace(instanceID) == "" {
+		return
+	}
+	// 幂等：同一实例短时间内只尝试一次，避免上线抖动（反复上下线）造成重复归零/重复推送。
+	key := nodeInstanceResetTargetKey(nodeID, instanceID)
+	nowMs := time.Now().UnixMilli()
+	if last, ok := h.flowResetReconnectAttempts.Load(key); ok {
+		if lastMs, ok := last.(int64); ok && nowMs-lastMs < flowResetReconnectCooldown.Milliseconds() {
+			return
+		}
+	}
+	h.flowResetReconnectAttempts.Store(key, nowMs)
+
+	targets := h.collectNodeInstanceResetTargets(time.Now())
+	target, ok := targets[key]
+	if !ok {
+		return
+	}
+
+	if err := h.resetNodeInstanceTrafficWithRetry(nodeID, instanceID); err != nil {
+		log.Printf("WARN: reconnect-reset node %d instance %s traffic failed: %v", nodeID, instanceID, err)
+		return
+	}
+	log.Printf("[节点实例流量归零] 上线补跑成功：节点 %d 实例 %s", nodeID, instanceID)
+	h.finalizeNodeInstanceFlowReset(target.inst, target.dayMs, time.Now().UnixMilli(), "节点上线补跑归零")
 }
 
 const (
 	nodeTrafficResetMaxAttempts   = 3
 	nodeTrafficResetRetryInterval = 60 * time.Second
+	// 上线补跑的冷却窗口：同一实例在该时间内只尝试一次，防止节点反复上下线导致重复归零。
+	flowResetReconnectCooldown = 10 * time.Minute
 )
 
 // resetNodeInstanceTrafficWithRetry 对归零做即时重试，覆盖实例在 0 点瞬间掉线的情况。
@@ -833,17 +887,6 @@ func retryNodeTrafficReset(attempts int, interval time.Duration, reset func() er
 		}
 	}
 	return lastErr
-}
-
-func nodeInstanceResetLabel(inst repo.NodeInstanceTrafficResetDue) string {
-	instanceName := inst.DisplayName
-	if strings.TrimSpace(instanceName) == "" && inst.DisplayIndex > 0 {
-		instanceName = fmt.Sprintf("实例 %d", inst.DisplayIndex)
-	}
-	if strings.TrimSpace(instanceName) == "" {
-		return inst.InstanceID
-	}
-	return instanceName
 }
 
 func nodeInstanceCycleResetDue(anchorMs int64, cycle string, now time.Time) bool {

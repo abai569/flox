@@ -70,6 +70,8 @@ type Handler struct {
 
 	telegramBot      *telegram.Bot
 	nodeTrafficCache sync.Map // map[int64]*nodeTrafficCacheEntry
+	// 上线补跑归零的幂等记录：map[string]int64，key 为 "nodeID:instanceID"，value 为上次尝试时间戳(ms)。
+	flowResetReconnectAttempts sync.Map
 
 	peerShareEventMu          sync.Mutex
 	peerShareEventSubscribers map[int64]map[chan peerShareEvent]struct{}
