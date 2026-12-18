@@ -31,6 +31,8 @@ import (
 	"go-backend/internal/store/repo"
 	"go-backend/internal/telegram"
 	"go-backend/internal/ws"
+
+	"gorm.io/gorm"
 )
 
 type Handler struct {
@@ -1835,7 +1837,15 @@ func (h *Handler) flowUpload(w http.ResponseWriter, r *http.Request) {
 					return itemHandler.processFlowItem(node.ID, instanceID, item)
 				})
 				if err != nil {
-					log.Printf("[flowUpload] persist peer share flow failed node=%d: %v", node.ID, err)
+					// 幽灵 service：serviceName 指向的 forward 在 DB 已不存在（record not found）。
+					// 这类 item 永远不会成功，若返回 503 让 Agent 重试，会把同一批里正常规则的
+					// 流量也一起丢弃（连坐）。这里跳过该 item，继续处理其余，返回 200。
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						log.Printf("[flowUpload] skip ghost flow item node=%d index=%d service=%q: %v", node.ID, itemIndex, item.N, err)
+						continue
+					}
+					// 其他可恢复失败（如 ownership mismatch）保持 503，让 Agent 重试整批。
+					log.Printf("[flowUpload] persist flow failed node=%d index=%d: %v", node.ID, itemIndex, err)
 					http.Error(w, "flow persistence failed", http.StatusServiceUnavailable)
 					return
 				}

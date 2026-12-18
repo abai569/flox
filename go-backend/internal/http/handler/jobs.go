@@ -52,6 +52,7 @@ func (h *Handler) StartBackgroundJobs() {
 		h.runFlowRelayOutboxLoop,
 		h.runCrossBorderLoop,
 		h.runSQLiteMaintenanceLoop,
+		h.runStaleServiceReconcileLoop,
 	}
 	h.jobsCancel = cancel
 	h.jobsStarted = true
