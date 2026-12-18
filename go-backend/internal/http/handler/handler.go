@@ -72,6 +72,10 @@ type Handler struct {
 	nodeTrafficCache sync.Map // map[int64]*nodeTrafficCacheEntry
 	// 上线补跑归零的幂等记录：map[string]int64，key 为 "nodeID:instanceID"，value 为上次尝试时间戳(ms)。
 	flowResetReconnectAttempts sync.Map
+	// 节点重连后运行时重部署的防抖：map[int64]int64，key 为 nodeID，value 为上次调度时间戳(ms)。
+	// 多实例节点上线会触发多次 onNodeOnline，短时间内合并为一次延迟重部署，等实例全部就绪。
+	nodeRuntimeRedeployMu      sync.Mutex
+	nodeRuntimeRedeployPending map[int64]int64
 
 	peerShareEventMu          sync.Mutex
 	peerShareEventSubscribers map[int64]map[chan peerShareEvent]struct{}

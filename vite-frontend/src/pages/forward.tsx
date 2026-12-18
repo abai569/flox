@@ -206,7 +206,23 @@ interface ChainTunnel {
   inx?: number;
   port?: number;
   connectIpType?: string;
+  instancePorts?: string;
 }
+
+// 兼容 "实例ID=端口,..." 与 "端口,端口" 两种格式，提取按实例顺序的端口列表
+const nodeInstancePortList = (n: { instancePorts?: string }): number[] => {
+  const raw = (n?.instancePorts || "").toString().trim();
+  if (!raw) return [];
+  const ports: number[] = [];
+  raw.split(",").forEach((part) => {
+    const seg = part.trim();
+    if (!seg) return;
+    const eq = seg.indexOf("=");
+    const num = parseInt(eq >= 0 ? seg.slice(eq + 1) : seg, 10);
+    if (Number.isFinite(num) && num > 0) ports.push(num);
+  });
+  return ports;
+};
 
 const mapForwardChainNodes = (items?: any[]): ChainTunnel[] =>
   (items || []).map((item) => ({
@@ -224,6 +240,7 @@ const mapForwardChainNodes = (items?: any[]): ChainTunnel[] =>
       item.connect_ip ||
       "",
     port: item.port || item.allocatedPort || item.allocated_port || undefined,
+    instancePorts: item.instancePorts || item.instance_ports || "",
   }));
 
 const mapForwardTunnel = (tunnel: any): Tunnel => ({
@@ -2043,6 +2060,22 @@ export default function ForwardPage() {
   };
   const formatManualPortsToDisplay = (items: ChainTunnel[]): string => {
     if (!items || items.length === 0) return "";
+    const hasInstancePorts = items.some(
+      (item) => nodeInstancePortList(item).length > 0,
+    );
+    if (hasInstancePorts) {
+      // 实例各自端口：按实例顺序全部展示（端口1,端口2,...）
+      const ports: string[] = [];
+      items.forEach((item) => {
+        const instPorts = nodeInstancePortList(item);
+        if (instPorts.length > 0) {
+          instPorts.forEach((p) => ports.push(String(p)));
+        } else {
+          ports.push(item.port && item.port > 0 ? item.port.toString() : "");
+        }
+      });
+      return ports.join(",");
+    }
     const ports = items.map((item) =>
       item.port && item.port > 0 ? item.port.toString() : "",
     );
@@ -2056,6 +2089,15 @@ export default function ForwardPage() {
     value: string,
   ): ChainTunnel[] => {
     const ports = parsePortsFromInput(value);
+
+    // 单个节点配多个端口：按实例分配，写入 instancePorts（对齐隧道页行为）
+    if (items.length === 1) {
+      return items.map((item) => ({
+        ...item,
+        port: ports[0] > 0 ? ports[0] : undefined,
+        instancePorts: ports.length > 0 ? ports.join(",") : "",
+      }));
+    }
 
     return items.map((item, idx) => ({
       ...item,
@@ -2230,6 +2272,7 @@ export default function ForwardPage() {
       protocol: item.protocol || "tcp",
       strategy: item.strategy || "round",
       port: item.port,
+      instancePorts: item.instancePorts || "",
       connectIpType: item.connectIpType || "",
       connect_ip_type: item.connectIpType || "",
     }));
