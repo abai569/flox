@@ -3056,14 +3056,12 @@ export default function ForwardPage() {
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: null,
-      // 复制时去掉入口地址里内嵌的原端口，只保留 IP。
-      // 后端下发的 inIp 是 "IP:端口" 格式；若原样复制，新规则虽留空端口随机分配，
-      // 但服务构建时 bindIP 含端口会直接用原端口，导致新规则绑到原规则端口上冲突失败。
-      inIp: (forward.inIp || "")
-        .split(",")
-        .map((entry) => formatAddressHost(entry.trim()))
-        .filter(Boolean)
-        .join(","),
+      // 复制时不继承旧规则的入口 IP（连同内嵌端口一起清空）。
+      // 后端返回的 inIp 是 "IP:端口" 格式。若继承：
+      //   1) 带端口 → 服务构建时直接用旧端口，新规则的随机端口失效；
+      //   2) 只留 IP → 服务 bind 到该 IP，云主机公网 IP 常不在网卡上，报 cannot assign requested address。
+      // 留空后由面板用隧道默认监听地址（[::]），与"端口留空随机"的语义一致。
+      inIp: "",
       remoteAddr: forward.remoteAddr.split(",").join("\n"),
       interfaceName: forward.interfaceName || "",
       strategy: forward.strategy || "fifo",
