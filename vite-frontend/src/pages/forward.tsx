@@ -6346,7 +6346,7 @@ export default function ForwardPage() {
                       label="流量倍率"
                       placeholder="1"
                       type="number"
-                      value={form.trafficRatio.toString()}
+                      value={(form.trafficRatio ?? 1).toString()}
                       variant="bordered"
                       onChange={(e) => {
                         const parsed = Number(e.target.value);
