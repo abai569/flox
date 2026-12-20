@@ -6299,7 +6299,7 @@ export default function ForwardPage() {
                 <div className="space-y-4 pb-4">
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
                     <Input
-                      className="md:col-span-2"
+                      classNames={{ base: "md:col-span-2" }}
                       errorMessage={errors.name}
                       isInvalid={!!errors.name}
                       label="规则名称"
