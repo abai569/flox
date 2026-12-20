@@ -977,10 +977,11 @@ func (r *Repository) GetForwardTrafficTopology(forwardID, entryNodeID int64) (*F
 		return nil, errors.New("repository not initialized")
 	}
 	var forward struct {
-		TunnelID int64
+		TunnelID     int64
+		TrafficRatio float64
 	}
 	if err := r.db.Table("forward").
-		Select("tunnel_id").
+		Select("tunnel_id, traffic_ratio").
 		Where("forward.id = ?", forwardID).
 		First(&forward).Error; err != nil {
 		return nil, err
@@ -1093,6 +1094,11 @@ func (r *Repository) GetForwardTrafficTopology(forwardID, entryNodeID int64) (*F
 	}
 	if result.TotalRatio <= 0 {
 		result.TotalRatio = 1
+	}
+	// 规则级流量倍率优先：1=真实流量，N=按 N 倍计费。
+	// 覆盖节点倍率之和，让每条规则可独立设置倍率（相同节点的多条规则互不影响）。
+	if forward.TrafficRatio > 0 {
+		result.TotalRatio = forward.TrafficRatio
 	}
 	return result, nil
 }
