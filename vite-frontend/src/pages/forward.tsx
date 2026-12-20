@@ -424,6 +424,19 @@ const normalizeTunnelTrafficRatio = (value: unknown): number => {
 
   return 1;
 };
+// 规则倍率：0=未设置（沿用隧道倍率），>0=显式值。归一化时保留 0，不能复用 normalizeTunnelTrafficRatio。
+const normalizeRuleTrafficRatio = (value: unknown): number => {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return 0;
+};
 const formatTunnelTrafficRatio = (value?: number): string => {
   const ratio = normalizeTunnelTrafficRatio(value);
 
@@ -733,7 +746,7 @@ const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
     tunnelId: forward.tunnelId ?? 0,
     tunnelName: forward.tunnelName || "",
     tunnelTrafficRatio: normalizeTunnelTrafficRatio(forward.tunnelTrafficRatio),
-    trafficRatio: normalizeTunnelTrafficRatio(forward.trafficRatio),
+    trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
     isManualTunnel: forward.isManualTunnel === true,
     inIp: forward.inIp || "",
     inPort: forward.inPort ?? 0,
@@ -1964,6 +1977,12 @@ export default function ForwardPage() {
 
     return null;
   }, [allTunnels, form.tunnelId]);
+  // 规则未设置倍率(0)时，输入框显示当前隧道倍率；提交仍传 0，保持"沿用隧道倍率"语义。
+  const currentTunnelTrafficRatio = useMemo(() => {
+    if (!form.tunnelId) return 1;
+    const tunnel = allTunnels.find((t) => t.id === form.tunnelId);
+    return normalizeTunnelTrafficRatio(tunnel?.trafficRatio);
+  }, [allTunnels, form.tunnelId]);
   const currentEffectiveSpeedLimit = useMemo(() => {
     if (isAdmin || !form.tunnelId) return 0;
 
@@ -3008,7 +3027,7 @@ export default function ForwardPage() {
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,
-      trafficRatio: normalizeTunnelTrafficRatio(forward.trafficRatio),
+      trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
       inIp: forward.inIp || "",
       remoteAddr: forward.remoteAddr.split(",").join("\n"),
       interfaceName: forward.interfaceName || "",
@@ -3062,7 +3081,7 @@ export default function ForwardPage() {
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: null,
-      trafficRatio: normalizeTunnelTrafficRatio(forward.trafficRatio),
+      trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
       // 复制时不继承旧规则的入口 IP（连同内嵌端口一起清空）。
       // 后端返回的 inIp 是 "IP:端口" 格式。若继承：
       //   1) 带端口 → 服务构建时直接用旧端口，新规则的随机端口失效；
@@ -6340,22 +6359,27 @@ export default function ForwardPage() {
                         });
                       }}
                     />
-                    {/* 流量倍率：1=真实流量，N=按N倍计费 */}
+                    {/* 流量倍率：显示值=显式值或当前隧道倍率；存储值 0=未设置(沿用隧道倍率) */}
                     <Input
-                      description="1=按真实流量计费，N=按N倍计费"
+                      description="留空/0=沿用隧道倍率，1=按真实流量，N=按N倍计费"
                       label="流量倍率"
-                      placeholder="1"
+                      placeholder={currentTunnelTrafficRatio.toString()}
                       type="number"
-                      value={(form.trafficRatio ?? 1).toString()}
+                      value={(
+                        form.trafficRatio > 0
+                          ? form.trafficRatio
+                          : currentTunnelTrafficRatio
+                      ).toString()}
                       variant="bordered"
                       onChange={(e) => {
-                        const parsed = Number(e.target.value);
+                        const raw = e.target.value;
                         setForm((prev) => ({
                           ...prev,
+                          // 清空/非法 → 0（未设置），提交后沿用隧道倍率
                           trafficRatio:
-                            Number.isFinite(parsed) && parsed > 0
-                              ? parsed
-                              : 1,
+                            raw.trim() === "" || !Number.isFinite(Number(raw))
+                              ? 0
+                              : Math.max(0, Number(raw)),
                         }));
                       }}
                     />
