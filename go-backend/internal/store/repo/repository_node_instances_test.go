@@ -582,31 +582,53 @@ func TestResumeNodeRoutingDoesNotBypassCrossBorderQuarantine(t *testing.T) {
 	}
 }
 
-func TestPruneStaleNodeInstancesRemovesCrossBorderState(t *testing.T) {
+func TestPruneStaleNodeInstancesKeepsOfflineInstancesOfExistingNode(t *testing.T) {
 	r, err := Open(":memory:")
 	if err != nil {
 		t.Fatalf("open repo: %v", err)
 	}
 	defer r.Close()
-	instance := model.NodeInstance{NodeID: 1, InstanceID: "stale", Status: 0, LastSeenAt: 10, CreatedTime: 1, UpdatedTime: 1}
+	node := model.Node{Name: "sgaws", Secret: "secret", ServerIP: "127.0.0.1", Port: "10000", Status: 0, CreatedTime: 1, TCPListenAddr: "[::]", UDPListenAddr: "[::]"}
+	if err := r.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	instance := model.NodeInstance{NodeID: node.ID, InstanceID: "stale", DisplayName: "sgpsS1", TrafficRatio: 3, Status: 0, LastSeenAt: 10, CreatedTime: 1, UpdatedTime: 1}
 	if err := r.db.Create(&instance).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.db.Model(&model.NodeInstance{}).Where("id = ?", instance.ID).Update("status", 0).Error; err != nil {
+	orphan := model.NodeInstance{NodeID: 999999, InstanceID: "orphan", Status: 0, LastSeenAt: 10, CreatedTime: 1, UpdatedTime: 1}
+	if err := r.db.Create(&orphan).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.db.Create(&model.CrossBorderProbeState{NodeID: 1, InstanceID: instance.InstanceID, Status: CrossBorderBlocked, Quarantined: true}).Error; err != nil {
+	if err := r.db.Model(&model.NodeInstance{}).Where("id IN ?", []int64{instance.ID, orphan.ID}).Update("status", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.db.Create(&model.CrossBorderProbeState{NodeID: node.ID, InstanceID: instance.InstanceID, Status: CrossBorderBlocked, Quarantined: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.PruneStaleNodeInstances(20); err != nil {
 		t.Fatal(err)
 	}
+	var kept model.NodeInstance
+	if err := r.db.Where("node_id = ? AND instance_id = ?", node.ID, instance.InstanceID).First(&kept).Error; err != nil {
+		t.Fatalf("offline instance of existing node should be kept: %v", err)
+	}
+	if kept.DisplayName != "sgpsS1" || kept.TrafficRatio != 3 {
+		t.Fatalf("offline instance config lost: %+v", kept)
+	}
 	var stateCount int64
 	if err := r.db.Model(&model.CrossBorderProbeState{}).Count(&stateCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stateCount != 0 {
-		t.Fatalf("cross-border states remaining = %d", stateCount)
+	if stateCount != 1 {
+		t.Fatalf("cross-border states remaining = %d, want 1", stateCount)
+	}
+	var orphanCount int64
+	if err := r.db.Model(&model.NodeInstance{}).Where("node_id = ? AND instance_id = ?", orphan.NodeID, orphan.InstanceID).Count(&orphanCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if orphanCount != 0 {
+		t.Fatalf("orphan instance remaining = %d", orphanCount)
 	}
 }
 

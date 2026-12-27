@@ -19,6 +19,7 @@ export interface DiagnosisStreamProgress {
   completed: number;
   success: number;
   failed: number;
+  skipped?: number;
   timedOut?: boolean;
 }
 
@@ -60,6 +61,7 @@ const normalizeProgress = (
   const completed = Number(candidate.completed);
   const success = Number(candidate.success);
   const failed = Number(candidate.failed);
+  const skipped = Number(candidate.skipped);
 
   return {
     total: Number.isFinite(total) && total >= 0 ? total : fallback.total,
@@ -70,6 +72,7 @@ const normalizeProgress = (
     success:
       Number.isFinite(success) && success >= 0 ? success : fallback.success,
     failed: Number.isFinite(failed) && failed >= 0 ? failed : fallback.failed,
+    skipped: Number.isFinite(skipped) && skipped >= 0 ? skipped : fallback.skipped,
     timedOut:
       typeof candidate.timedOut === "boolean"
         ? candidate.timedOut
@@ -154,6 +157,7 @@ const runDiagnosisStream = async ({
     completed: 0,
     success: 0,
     failed: 0,
+    skipped: 0,
   };
 
   const timeoutController = new AbortController();

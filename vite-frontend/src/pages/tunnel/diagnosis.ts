@@ -1,6 +1,10 @@
 export interface DiagnosisEntry {
   success?: boolean;
   diagnosing?: boolean;
+  skipped?: boolean;
+  offlineAttributed?: boolean;
+  attributedNodeId?: string;
+  attributedNodeName?: string;
   description: string;
   nodeName: string;
   nodeId: string;

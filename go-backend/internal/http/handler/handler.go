@@ -779,6 +779,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/forward/batch-change-mode", h.forwardBatchChangeMode)
 	mux.HandleFunc("/api/v1/forward/batch-reset-traffic", h.forwardBatchResetTraffic)
 	mux.HandleFunc("/api/v1/forward/traffic-reset-logs", h.forwardTrafficResetLogs)
+	mux.HandleFunc("/api/v1/forward/delete-audit", h.forwardDeleteAuditLogs)
 	mux.HandleFunc("/api/v1/forward/traffic-reset-log/delete", h.deleteForwardTrafficResetLog)
 	mux.HandleFunc("/api/v1/forward/mimic/generate-keys", h.mimicGenerateKeys)
 	mux.HandleFunc("/api/v1/node/record-offline-log", h.nodeRecordOfflineLog)

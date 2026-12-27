@@ -46,7 +46,9 @@ func summarizeDiagnosisProgress(results []map[string]interface{}) diagnosisProgr
 	progress := diagnosisProgress{Total: len(results)}
 	for _, item := range results {
 		progress.Completed++
-		if asBool(item["success"], false) {
+		if asBool(item["skipped"], false) {
+			progress.Skipped++
+		} else if asBool(item["success"], false) {
 			progress.Success++
 		} else {
 			progress.Failed++

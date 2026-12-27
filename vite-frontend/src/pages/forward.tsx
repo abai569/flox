@@ -1740,6 +1740,7 @@ export default function ForwardPage() {
     completed: 0,
     success: 0,
     failed: 0,
+    skipped: 0,
     timedOut: false,
   });
   const diagnosisAbortRef = useRef<AbortController | null>(null);
@@ -3571,6 +3572,7 @@ export default function ForwardPage() {
       completed: 0,
       success: 0,
       failed: 0,
+      skipped: 0,
       timedOut: false,
     });
     setDiagnosisResult({
@@ -3652,6 +3654,7 @@ export default function ForwardPage() {
               completed: progress.completed,
               success: progress.success,
               failed: progress.failed,
+              skipped: progress.skipped || 0,
               timedOut: Boolean(progress.timedOut),
             });
           },
@@ -3661,6 +3664,7 @@ export default function ForwardPage() {
               completed: progress.completed,
               success: progress.success,
               failed: progress.failed,
+              skipped: progress.skipped || 0,
               timedOut: Boolean(progress.timedOut),
             });
           },
@@ -3679,7 +3683,11 @@ export default function ForwardPage() {
           const successCount = resultData.results.filter(
             (r) => r.success,
           ).length;
-          const failedCount = resultData.results.length - successCount;
+          const skippedCount = resultData.results.filter(
+            (r) => r.skipped,
+          ).length;
+          const failedCount =
+            resultData.results.length - successCount - skippedCount;
 
           setDiagnosisResult(resultData);
           setDiagnosisProgress({
@@ -3687,6 +3695,7 @@ export default function ForwardPage() {
             completed: resultData.results.length,
             success: successCount,
             failed: failedCount,
+            skipped: skippedCount,
             timedOut: false,
           });
         } else {
@@ -3704,6 +3713,7 @@ export default function ForwardPage() {
             completed: 1,
             success: 0,
             failed: 1,
+            skipped: 0,
             timedOut: false,
           });
         }
@@ -3734,6 +3744,7 @@ export default function ForwardPage() {
         completed: 1,
         success: 0,
         failed: 1,
+        skipped: 0,
         timedOut: false,
       });
     } finally {
@@ -7888,7 +7899,7 @@ export default function ForwardPage() {
                       />
                     )}
                     {/* 统计摘要 */}
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-4 gap-3">
                       <div className="text-center p-3 bg-default-100 dark:bg-gray-800 rounded-lg border border-divider">
                         <div className="text-2xl font-bold text-foreground">
                           {diagnosisProgress.total > 0
@@ -7916,11 +7927,24 @@ export default function ForwardPage() {
                           {diagnosisProgress.completed > 0 ||
                           diagnosisProgress.total > 0
                             ? diagnosisProgress.failed
-                            : diagnosisResult.results.filter((r) => !r.success)
-                                .length}
+                            : diagnosisResult.results.filter(
+                                (r) => !r.success && !r.skipped,
+                              ).length}
                         </div>
                         <div className="text-xs text-danger-600 dark:text-danger-400/80 mt-1">
                           失败
+                        </div>
+                      </div>
+                      <div className="text-center p-3 bg-default-100 dark:bg-gray-800 rounded-lg border border-divider">
+                        <div className="text-2xl font-bold text-default-600 dark:text-default-400">
+                          {diagnosisProgress.completed > 0 ||
+                          diagnosisProgress.total > 0
+                            ? diagnosisProgress.skipped
+                            : diagnosisResult.results.filter((r) => r.skipped)
+                                .length}
+                        </div>
+                        <div className="text-xs text-default-500 mt-1">
+                          跳过
                         </div>
                       </div>
                     </div>
@@ -8002,6 +8026,7 @@ export default function ForwardPage() {
                                       result.diagnosing,
                                     );
                                     const isSuccess = result.success === true;
+                                    const isSkipped = result.skipped === true;
                                     const isServiceCheck =
                                       result.serviceCheck === true;
                                     const instanceLine =
@@ -8018,9 +8043,11 @@ export default function ForwardPage() {
                                         className={`hover:bg-default-50 dark:hover:bg-gray-700/50 ${
                                           isDiagnosing
                                             ? "bg-warning-50 dark:bg-warning-900/20"
-                                            : isSuccess
-                                              ? "bg-white dark:bg-gray-800"
-                                              : "bg-danger-50 dark:bg-danger-900/30"
+                                            : isSkipped
+                                              ? "bg-default-50 dark:bg-gray-700/30"
+                                              : isSuccess
+                                                ? "bg-white dark:bg-gray-800"
+                                                : "bg-danger-50 dark:bg-danger-900/30"
                                         }`}
                                       >
                                         <td className="px-3 py-2">
@@ -8030,12 +8057,18 @@ export default function ForwardPage() {
                                             ) : (
                                               <span
                                                 className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
-                                                  isSuccess
-                                                    ? "bg-success text-white"
-                                                    : "bg-danger text-white"
+                                                  isSkipped
+                                                    ? "bg-default-300 text-default-700 dark:bg-default-600 dark:text-default-100"
+                                                    : isSuccess
+                                                      ? "bg-success text-white"
+                                                      : "bg-danger text-white"
                                                 }`}
                                               >
-                                                {isSuccess ? "✓" : "✗"}
+                                                {isSkipped
+                                                  ? "⊘"
+                                                  : isSuccess
+                                                    ? "✓"
+                                                    : "✗"}
                                               </span>
                                             )}
                                             <div className="flex-1 min-w-0">
@@ -8062,13 +8095,15 @@ export default function ForwardPage() {
                                         </td>
                                         <td className="px-3 py-2 text-center">
                                           <div
-                                            className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium ${isDiagnosing ? "bg-warning-500/10 text-warning-600 dark:text-warning-400" : isSuccess ? "bg-success-500/10 text-success-600 dark:text-success-400" : "bg-danger-500/10 text-danger-600 dark:text-danger-400"}`}
+                                            className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium ${isDiagnosing ? "bg-warning-500/10 text-warning-600 dark:text-warning-400" : isSkipped ? "bg-default-500/10 text-default-600 dark:text-default-400" : isSuccess ? "bg-success-500/10 text-success-600 dark:text-success-400" : "bg-danger-500/10 text-danger-600 dark:text-danger-400"}`}
                                           >
                                             {isDiagnosing
                                               ? "诊断中"
-                                              : isSuccess
-                                                ? "成功"
-                                                : "失败"}
+                                              : isSkipped
+                                                ? "跳过"
+                                                : isSuccess
+                                                  ? "成功"
+                                                  : "失败"}
                                           </div>
                                         </td>
                                         <td className="px-3 py-2 text-center">
@@ -8292,6 +8327,7 @@ export default function ForwardPage() {
                               {results.map((result, index) => {
                                 const isDiagnosing = Boolean(result.diagnosing);
                                 const isSuccess = result.success === true;
+                                const isSkipped = result.skipped === true;
                                 const isServiceCheck =
                                   result.serviceCheck === true;
                                 const instanceLine =
@@ -8308,9 +8344,11 @@ export default function ForwardPage() {
                                     className={`border rounded-lg p-3 ${
                                       isDiagnosing
                                         ? "border-warning-200 dark:border-warning-300/30 bg-warning-50 dark:bg-warning-900/20"
-                                        : isSuccess
-                                          ? "border-divider bg-white dark:bg-gray-800"
-                                          : "border-danger-200 dark:border-danger-300/30 bg-danger-50 dark:bg-danger-900/30"
+                                        : isSkipped
+                                          ? "border-divider bg-default-50 dark:bg-gray-700/30"
+                                          : isSuccess
+                                            ? "border-divider bg-white dark:bg-gray-800"
+                                            : "border-danger-200 dark:border-danger-300/30 bg-danger-50 dark:bg-danger-900/30"
                                     }`}
                                   >
                                     <div className="flex items-start gap-2 mb-2">
@@ -8319,12 +8357,18 @@ export default function ForwardPage() {
                                       ) : (
                                         <span
                                           className={`w-6 h-6 rounded-full flex items-center justify-center text-xs flex-shrink-0 ${
-                                            isSuccess
-                                              ? "bg-success text-white"
-                                              : "bg-danger text-white"
+                                            isSkipped
+                                              ? "bg-default-300 text-default-700 dark:bg-default-600 dark:text-default-100"
+                                              : isSuccess
+                                                ? "bg-success text-white"
+                                                : "bg-danger text-white"
                                           }`}
                                         >
-                                          {isSuccess ? "✓" : "✗"}
+                                          {isSkipped
+                                            ? "⊘"
+                                            : isSuccess
+                                              ? "✓"
+                                              : "✗"}
                                         </span>
                                       )}
                                       <div className="flex-1 min-w-0">
@@ -8346,13 +8390,15 @@ export default function ForwardPage() {
                                         </div>
                                       </div>
                                       <div
-                                        className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium ${isDiagnosing ? "bg-warning-500/10 text-warning-600 dark:text-warning-400" : isSuccess ? "bg-success-500/10 text-success-600 dark:text-success-400" : "bg-danger-500/10 text-danger-600 dark:text-danger-400"}`}
+                                        className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium ${isDiagnosing ? "bg-warning-500/10 text-warning-600 dark:text-warning-400" : isSkipped ? "bg-default-500/10 text-default-600 dark:text-default-400" : isSuccess ? "bg-success-500/10 text-success-600 dark:text-success-400" : "bg-danger-500/10 text-danger-600 dark:text-danger-400"}`}
                                       >
                                         {isDiagnosing
                                           ? "诊断中"
-                                          : isSuccess
-                                            ? "成功"
-                                            : "失败"}
+                                          : isSkipped
+                                            ? "跳过"
+                                            : isSuccess
+                                              ? "成功"
+                                              : "失败"}
                                       </div>
                                     </div>
                                     {isSuccess && !isServiceCheck ? (
@@ -8405,7 +8451,9 @@ export default function ForwardPage() {
                                           className={`text-xs ${
                                             isDiagnosing
                                               ? "text-warning"
-                                              : "text-danger"
+                                              : isSkipped
+                                                ? "text-default-500"
+                                                : "text-danger"
                                           }`}
                                         >
                                           {isDiagnosing
@@ -8544,7 +8592,8 @@ export default function ForwardPage() {
                     </div>
                     {/* 失败详情（仅桌面端显示，移动端已在卡片中显示） */}
                     {diagnosisResult.results.some(
-                      (r) => r.success === false && !r.diagnosing,
+                      (r) =>
+                        r.success === false && !r.diagnosing && !r.skipped,
                     ) && (
                       <div className="space-y-2 hidden md:block">
                         <h4 className="text-sm font-semibold text-danger">
@@ -8552,7 +8601,12 @@ export default function ForwardPage() {
                         </h4>
                         <div className="space-y-2">
                           {diagnosisResult.results
-                            .filter((r) => r.success === false && !r.diagnosing)
+                            .filter(
+                              (r) =>
+                                r.success === false &&
+                                !r.diagnosing &&
+                                !r.skipped,
+                            )
                             .map((result, index) => (
                               <Alert
                                 key={index}
