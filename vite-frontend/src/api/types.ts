@@ -117,6 +117,7 @@ export interface ForwardApiItem {
   tunnelName?: string;
   tunnelTrafficRatio?: number;
   trafficRatio?: number;
+  flowResetTime?: number;
   isManualTunnel?: boolean;
   inIp?: string;
   inPort?: number;

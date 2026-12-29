@@ -156,6 +156,7 @@ interface Forward {
   tunnelName: string;
   tunnelTrafficRatio?: number;
   trafficRatio?: number;
+  flowResetTime?: number;
   isManualTunnel?: boolean;
   inIp: string;
   inPort: number;
@@ -277,6 +278,7 @@ interface ForwardForm {
   tunnelId: number | null;
   inPort: number | null;
   trafficRatio: number;
+  flowResetTime: number;
   inIp: string;
   remoteAddr: string;
   interfaceName?: string;
@@ -295,6 +297,7 @@ const createForwardFormDefaults = (): ForwardForm => ({
   tunnelId: null,
   inPort: null,
   trafficRatio: 1,
+  flowResetTime: new Date().getDate(),
   inIp: "",
   remoteAddr: "",
   interfaceName: "",
@@ -747,6 +750,7 @@ const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
     tunnelName: forward.tunnelName || "",
     tunnelTrafficRatio: normalizeTunnelTrafficRatio(forward.tunnelTrafficRatio),
     trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
+    flowResetTime: forward.flowResetTime ?? 0,
     isManualTunnel: forward.isManualTunnel === true,
     inIp: forward.inIp || "",
     inPort: forward.inPort ?? 0,
@@ -3029,6 +3033,7 @@ export default function ForwardPage() {
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,
       trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
+      flowResetTime: forward.flowResetTime ?? 0,
       inIp: forward.inIp || "",
       remoteAddr: forward.remoteAddr.split(",").join("\n"),
       interfaceName: forward.interfaceName || "",
@@ -3083,6 +3088,7 @@ export default function ForwardPage() {
       tunnelId: forward.tunnelId,
       inPort: null,
       trafficRatio: normalizeRuleTrafficRatio(forward.trafficRatio),
+      flowResetTime: forward.flowResetTime ?? 0,
       // 复制时不继承旧规则的入口 IP（连同内嵌端口一起清空）。
       // 后端返回的 inIp 是 "IP:端口" 格式。若继承：
       //   1) 带端口 → 服务构建时直接用旧端口，新规则的随机端口失效；
@@ -3426,6 +3432,7 @@ export default function ForwardPage() {
           tunnelId: submitTunnelId,
           inPort: form.inPort,
           trafficRatio: form.trafficRatio,
+          flowResetTime: form.flowResetTime ?? 0,
           ...(inIpTouched ? { inIp: form.inIp || "" } : {}),
           remoteAddr: processedRemoteAddr,
           strategy: addressCount > 1 ? form.strategy : "fifo",
@@ -3446,6 +3453,7 @@ export default function ForwardPage() {
           tunnelId: submitTunnelId,
           inPort: form.inPort,
           trafficRatio: form.trafficRatio,
+          flowResetTime: form.flowResetTime ?? 0,
           inIp: form.inIp || undefined,
           remoteAddr: processedRemoteAddr,
           strategy: addressCount > 1 ? form.strategy : "fifo",
@@ -6327,9 +6335,8 @@ export default function ForwardPage() {
               </ModalHeader>
               <ModalBody>
                 <div className="space-y-4 pb-4">
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
                     <Input
-                      classNames={{ base: "md:col-span-2" }}
                       errorMessage={errors.name}
                       isInvalid={!!errors.name}
                       label="规则名称"
@@ -6370,6 +6377,8 @@ export default function ForwardPage() {
                         });
                       }}
                     />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
                     {/* 流量倍率：显示值=显式值或当前隧道倍率；存储值 0=未设置(沿用隧道倍率) */}
                     <Input
                       description="留空/0=沿用隧道倍率，1=按真实流量，N=按N倍计费"
@@ -6391,6 +6400,28 @@ export default function ForwardPage() {
                             raw.trim() === "" || !Number.isFinite(Number(raw))
                               ? 0
                               : Math.max(0, Number(raw)),
+                        }));
+                      }}
+                    />
+                    {/* 归零时间：0=不归零，1-31=每月几号归零；新建默认按创建日 */}
+                    <Input
+                      description="0=不归零，1-31=每月几号归零（新建默认按创建日）"
+                      label="归零时间"
+                      placeholder="0"
+                      type="number"
+                      value={(form.flowResetTime ?? 0).toString()}
+                      variant="bordered"
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          flowResetTime:
+                            raw.trim() === "" || !Number.isFinite(Number(raw))
+                              ? 0
+                              : Math.min(
+                                  31,
+                                  Math.max(0, Math.floor(Number(raw))),
+                                ),
                         }));
                       }}
                     />
