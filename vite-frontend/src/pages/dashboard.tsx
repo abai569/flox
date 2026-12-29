@@ -516,20 +516,20 @@ export default function DashboardPage() {
     if (resetDay === undefined || resetDay === null) return "";
     if (resetDay === 0) return "不归零";
     const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
     const currentDay = now.getDate();
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    // 与后端月度归零一致：归零日超过当月天数时按当月最后一天归零
+    const thisMonthDay = Math.min(resetDay, lastDay);
     let daysUntilReset: number;
 
-    if (resetDay > currentDay) {
-      daysUntilReset = resetDay - currentDay;
+    if (thisMonthDay >= currentDay) {
+      daysUntilReset = thisMonthDay - currentDay;
     } else {
-      const nextMonth = new Date(
-        now.getFullYear(),
-        now.getMonth() + 1,
-        resetDay,
-      );
-      const diffTime = nextMonth.getTime() - now.getTime();
-
-      daysUntilReset = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      const nextMonthLastDay = new Date(year, month + 2, 0).getDate();
+      const nextMonthDay = Math.min(resetDay, nextMonthLastDay);
+      daysUntilReset = lastDay - currentDay + nextMonthDay;
     }
     if (daysUntilReset === 0) {
       return "今日归零";
