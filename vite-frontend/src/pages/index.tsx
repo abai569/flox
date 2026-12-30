@@ -16,7 +16,7 @@ import {
 } from "@/shadcn-bridge/heroui/modal";
 import { title } from "@/components/primitives";
 import DefaultLayout from "@/layouts/default";
-import { login, register, LoginData, getConfigByName } from "@/api";
+import { login, register, LoginData, getConfigByName, getLicenseInfo } from "@/api";
 import { writeLoginSession } from "@/utils/session";
 import { useWebViewMode } from "@/hooks/useWebViewMode";
 import { requestPanelAddresses } from "@/utils/panel";
@@ -139,6 +139,26 @@ export default function IndexPage() {
     }
   };
 
+  const redirectAfterLogin = async () => {
+    const host = window.location.hostname.replace(/^\[|\]$/g, "");
+    const isDirectIP = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+    if (isDirectIP) {
+      try {
+        const info = await getLicenseInfo();
+        if (info.code === 0 && info.data?.tier === "blocked") {
+          toast.error("授权无效，请先在「授权配置」中修改域名", {
+            duration: 5000,
+          });
+          window.location.href = "/config";
+          return;
+        }
+      } catch {
+        // 授权信息不可用时按常规入口进入
+      }
+    }
+    window.location.href = "/dashboard";
+  };
+
   const performLogin = async (captchaToken?: string) => {
     try {
       const loginData: LoginData = {
@@ -151,6 +171,11 @@ export default function IndexPage() {
 
       if (response.code !== 0) {
         toast.error(response.msg || "登录失败");
+        if (response.code === 403 && (response.msg || "").includes("域名不匹配")) {
+          toast.error("请改用服务器 IP:端口 登录，再到「设置 → 授权配置」修改域名", {
+            duration: 6000,
+          });
+        }
         if (captchaEnabled && siteKey) {
           setLoginCaptchaToken("");
         }
@@ -165,7 +190,7 @@ export default function IndexPage() {
           icon: "⚠️",
           duration: 5000,
         });
-        window.location.href = "/dashboard";
+        await redirectAfterLogin();
 
         return;
       }
@@ -173,7 +198,7 @@ export default function IndexPage() {
       writeLoginSession(response.data);
       saveCredentials();
       toast.success("登录成功");
-      window.location.href = "/dashboard";
+      await redirectAfterLogin();
     } catch {
       toast.error("网络错误，请稍后重试");
     } finally {

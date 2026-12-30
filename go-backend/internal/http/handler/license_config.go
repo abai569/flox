@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	httpmw "go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/middleware"
 )
@@ -38,7 +39,8 @@ func (h *Handler) licenseConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 校验：实际访问域名必须与填写域名一致（无论 HTTP/HTTPS）
-	if req.ActualDomain != req.Domain {
+	// 通过 IP:端口 直接访问时跳过，保证域名被墙/失效后仍可重新绑定正式域名。
+	if !httpmw.IsDirectIPAccess(r) && req.ActualDomain != req.Domain {
 		response.WriteJSON(w, response.ErrDefault("实际访问域名与填写域名不一致"))
 		return
 	}
@@ -106,7 +108,12 @@ func (h *Handler) licenseConfig(w http.ResponseWriter, r *http.Request) {
 		log.Printf("⚠️ sync config license_server_url failed: %v", err)
 	}
 
-	middleware.UpdateCheckParams(url, actualLicenseKey, req.Domain, req.ActualDomain, req.ActualProtocol)
+	accessDomain := req.ActualDomain
+	// IP:端口 直连配置时，验证请求统一使用正式域名，避免 access_domain 带 IP 导致误判。
+	if httpmw.IsDirectIPAccess(r) {
+		accessDomain = req.Domain
+	}
+	middleware.UpdateCheckParams(url, actualLicenseKey, req.Domain, accessDomain, req.ActualProtocol)
 
 	// 修改 HMAC 密钥（非空才保存），并立即生效
 	if req.HmacKey != "" {
