@@ -5,24 +5,24 @@ import {
   useNavigate,
   useLocation,
 } from "react-router-dom";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import IndexPage from "@/pages/index";
 import ChangePasswordPage from "@/pages/change-password";
-import DashboardPage from "@/pages/dashboard";
-import MonitorPage from "@/pages/monitor";
+const DashboardPage = lazy(() => import("@/pages/dashboard"));
+const MonitorPage = lazy(() => import("@/pages/monitor"));
 import TZPage from "@/pages/tz";
 import ForwardPage from "@/pages/forward";
-import TunnelPage from "@/pages/tunnel";
-import NodePage from "@/pages/node";
-import SDWANPage from "@/pages/sdwan";
+const TunnelPage = lazy(() => import("@/pages/tunnel"));
+const NodePage = lazy(() => import("@/pages/node"));
+const SDWANPage = lazy(() => import("@/pages/sdwan"));
 import UserPage from "@/pages/user";
 import ConfigPage from "@/pages/config";
-import ShopPage from "@/pages/shop";
-import MyHomePage from "@/pages/myhome";
-import AdminPlansPage from "@/pages/admin-plans";
-import AdminOrdersPage from "@/pages/admin-orders";
-import AdminPaymentPage from "@/pages/admin-payment";
-import AdminTelegramPage from "@/pages/admin-telegram";
+const ShopPage = lazy(() => import("@/pages/shop"));
+const MyHomePage = lazy(() => import("@/pages/myhome"));
+const AdminPlansPage = lazy(() => import("@/pages/admin-plans"));
+const AdminOrdersPage = lazy(() => import("@/pages/admin-orders"));
+const AdminPaymentPage = lazy(() => import("@/pages/admin-payment"));
+const AdminTelegramPage = lazy(() => import("@/pages/admin-telegram"));
 import AdminPanelAddressPage from "@/pages/admin-panel-address";
 import AdminLayout from "@/layouts/admin";
 import H5Layout from "@/layouts/h5";
@@ -123,7 +123,14 @@ function App() {
   }, []);
 
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen bg-white dark:bg-black">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-gray-300 border-t-blue-500" />
+        </div>
+      }
+    >
+      <Routes>
       <Route element={<LoginRoute />} path="/" />
       <Route element={<TZPage />} path="/tz" />
       <Route element={<Navigate replace to="/node" />} path="/panel-sharing" />
@@ -248,7 +255,8 @@ function App() {
         path="/admin/telegram"
       />
       <Route element={<AdminPanelAddressPage />} path="/settings" />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 
