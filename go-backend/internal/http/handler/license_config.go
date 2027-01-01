@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -59,10 +60,24 @@ func (h *Handler) licenseConfig(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UnixMilli()
 
 	// 授权码为空时自动生成7天体验授权
-	actualLicenseKey := req.LicenseKey
+	actualLicenseKey := strings.TrimSpace(req.LicenseKey)
 	if actualLicenseKey != "" {
-		if activatedLicenseKey, err := requestActivationLicense(url, req.LicenseKey, req.Domain); err == nil {
+		activatedLicenseKey, activationErr := requestActivationLicense(url, actualLicenseKey, req.Domain)
+		if activationErr == nil {
+			// 兑换码兑换成功：保存授权服务器返回的正式 UUID 授权码
 			actualLicenseKey = activatedLicenseKey
+		} else {
+			// 兑换失败不能直接把输入当授权码保存：先确认输入本身是否已是授权服务器上的
+			// 正式授权码（UUID），否则直接报错，避免用无效值覆盖已保存的 license_key。
+			exists, _, verifyErr := checkLicenseKey(url, actualLicenseKey, req.Domain)
+			if verifyErr != nil {
+				response.WriteJSON(w, response.ErrDefault("授权服务器连接失败: "+verifyErr.Error()))
+				return
+			}
+			if !exists {
+				response.WriteJSON(w, response.ErrDefault(activationErr.Error()))
+				return
+			}
 		}
 	}
 	if actualLicenseKey == "" {
@@ -153,12 +168,19 @@ func requestActivationLicense(serverURL, code, domain string) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("activation request failed")
+		var errResp struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&errResp)
+		if msg := strings.TrimSpace(errResp.Error); msg != "" {
+			return "", errors.New(msg)
+		}
+		return "", errors.New("激活请求失败")
 	}
 
 	var result struct {
 		LicenseKey string `json:"license_key"`
-		ExpireTime string `json:"expire_time"`
+		ExpireTime int64  `json:"expire_time"`
 		Domain     string `json:"domain"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -168,6 +190,42 @@ func requestActivationLicense(serverURL, code, domain string) (string, error) {
 		return "", errors.New("activation response missing license key")
 	}
 	return result.LicenseKey, nil
+}
+
+// checkLicenseKey 查询输入是否已经是授权服务器上的正式授权码。
+// 返回 exists=false 仅当授权服务器明确返回「授权码不存在」；
+// 过期、禁用、域名不匹配等仍视为授权码存在，交由后续验证返回准确原因。
+func checkLicenseKey(serverURL, licenseKey, domain string) (bool, string, error) {
+	body, _ := json.Marshal(map[string]string{
+		"license_key":     licenseKey,
+		"domain":          domain,
+		"access_domain":   domain,
+		"access_protocol": "https:",
+	})
+	resp, err := licenseHTTPClient.Post(serverURL+"/api/verify", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false, "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return false, "", errors.New("授权服务器响应异常")
+	}
+
+	var result struct {
+		Valid  bool   `json:"valid"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return false, "", err
+	}
+	if result.Valid {
+		return true, "", nil
+	}
+	if result.Reason == "授权码不存在" {
+		return false, result.Reason, nil
+	}
+	return true, result.Reason, nil
 }
 
 // isLicenseKeyValid checks if a license key is still valid by calling the verify API.
