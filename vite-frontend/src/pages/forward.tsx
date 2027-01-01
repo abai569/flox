@@ -1785,6 +1785,15 @@ export default function ForwardPage() {
     createForwardFormDefaults(),
   );
   const [inIpTouched, setInIpTouched] = useState(false);
+  // 规则已用流量调整（仅编辑时管理员可见）：参考实例编辑的“已用流量(GB)”
+  const [ruleUsedTraffic, setRuleUsedTraffic] = useState("");
+  const [ruleUsedTrafficDirty, setRuleUsedTrafficDirty] = useState(false);
+  const [ruleOriginalFlow, setRuleOriginalFlow] = useState({
+    inBytes: 0,
+    outBytes: 0,
+  });
+  // 编辑时的初始生效倍率（规则倍率>0用自身，否则沿用隧道倍率），用于倍率变更时自动折算已用流量
+  const [ruleInitialRatio, setRuleInitialRatio] = useState(0);
   // 表单验证错误
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
   const [forwardModeEnabled, setForwardModeEnabled] = useState(
@@ -1988,6 +1997,33 @@ export default function ForwardPage() {
     const tunnel = allTunnels.find((t) => t.id === form.tunnelId);
     return normalizeTunnelTrafficRatio(tunnel?.trafficRatio);
   }, [allTunnels, form.tunnelId]);
+  // 当前生效倍率：规则倍率>0 用自身，否则沿用隧道默认倍率
+  const currentEffectiveTrafficRatio =
+    form.trafficRatio > 0 ? form.trafficRatio : currentTunnelTrafficRatio;
+  // 未手动改过已用流量时，随倍率变化按比例自动折算显示值
+  const displayedUsedTraffic = useMemo(() => {
+    if (ruleUsedTrafficDirty) return ruleUsedTraffic;
+    if (
+      ruleInitialRatio <= 0 ||
+      currentEffectiveTrafficRatio <= 0 ||
+      ruleInitialRatio === currentEffectiveTrafficRatio
+    ) {
+      return ruleUsedTraffic;
+    }
+    const originalBytes =
+      ruleOriginalFlow.inBytes + ruleOriginalFlow.outBytes;
+    const scaledGB =
+      (originalBytes * currentEffectiveTrafficRatio) /
+      ruleInitialRatio /
+      (1024 * 1024 * 1024);
+    return scaledGB.toFixed(2);
+  }, [
+    ruleUsedTrafficDirty,
+    ruleUsedTraffic,
+    ruleInitialRatio,
+    currentEffectiveTrafficRatio,
+    ruleOriginalFlow,
+  ]);
   const currentEffectiveSpeedLimit = useMemo(() => {
     if (isAdmin || !form.tunnelId) return 0;
 
@@ -3015,6 +3051,10 @@ export default function ForwardPage() {
     setIsEdit(false);
     setIsCopy(false);
     setInIpTouched(false);
+    setRuleUsedTraffic("");
+    setRuleUsedTrafficDirty(false);
+    setRuleOriginalFlow({ inBytes: 0, outBytes: 0 });
+    setRuleInitialRatio(0);
     resetDraft();
     resetManualTunnelState();
     setErrors({});
@@ -3025,6 +3065,21 @@ export default function ForwardPage() {
     setIsEdit(true);
     setIsCopy(false);
     setInIpTouched(false);
+    const originalInBytes = Math.max(forward.inFlow ?? 0, 0);
+    const originalOutBytes = Math.max(forward.outFlow ?? 0, 0);
+    setRuleOriginalFlow({ inBytes: originalInBytes, outBytes: originalOutBytes });
+    setRuleUsedTraffic(
+      ((originalInBytes + originalOutBytes) / (1024 * 1024 * 1024)).toFixed(2),
+    );
+    setRuleUsedTrafficDirty(false);
+    const originalRuleRatio = normalizeRuleTrafficRatio(forward.trafficRatio);
+    const originalTunnelRatio = normalizeTunnelTrafficRatio(
+      allTunnels.find((tunnel) => tunnel.id === forward.tunnelId)
+        ?.trafficRatio,
+    );
+    setRuleInitialRatio(
+      originalRuleRatio > 0 ? originalRuleRatio : originalTunnelRatio || 1,
+    );
     resetManualTunnelState();
     setForm({
       id: forward.id,
@@ -3081,6 +3136,10 @@ export default function ForwardPage() {
     setIsEdit(false);
     setIsCopy(true);
     setInIpTouched(false);
+    setRuleUsedTraffic("");
+    setRuleUsedTrafficDirty(false);
+    setRuleOriginalFlow({ inBytes: 0, outBytes: 0 });
+    setRuleInitialRatio(0);
     resetManualTunnelState();
     setForm({
       userId: forward.userId,
@@ -3373,6 +3432,15 @@ export default function ForwardPage() {
 
       return;
     }
+    if (isEdit && isAdmin) {
+      const usedGB = Number(ruleUsedTraffic || 0);
+
+      if (!Number.isFinite(usedGB) || usedGB < 0) {
+        toast.error("已用流量不能小于 0");
+
+        return;
+      }
+    }
 
     let createdManualTunnelId: number | null = null;
     let createdManualTunnelReused = false;
@@ -3426,6 +3494,14 @@ export default function ForwardPage() {
       }
 
       if (isEdit) {
+        // 规则已用流量：手填目标值优先；未手填时由后端按倍率变化自动折算
+        let usedTrafficBytes: number | undefined;
+
+        if (isAdmin && ruleUsedTrafficDirty) {
+          usedTrafficBytes = Math.round(
+            Number(ruleUsedTraffic || 0) * 1024 * 1024 * 1024,
+          );
+        }
         const updateData = {
           id: form.id,
           name: form.name,
@@ -3441,6 +3517,7 @@ export default function ForwardPage() {
           trafficLimit: form.trafficLimit,
           expiryTime: form.expiryTime,
           ...(form.createdTime != null ? { createdTime: form.createdTime } : {}),
+          ...(usedTrafficBytes !== undefined ? { usedTrafficBytes } : {}),
           speedLimitEnabled: form.speedLimit > 0,
           speedLimit: form.speedLimit > 0 ? form.speedLimit : 0,
           mode: form.mode,
@@ -3494,6 +3571,7 @@ export default function ForwardPage() {
           });
         }
         toast.success(isEdit ? "修改成功" : "创建成功");
+        setRuleUsedTrafficDirty(false);
         if (!isEdit && !isCopy) {
           resetDraft();
         }
@@ -7237,8 +7315,8 @@ export default function ForwardPage() {
                     </button>
                     {advancedOptionsOpen && (
                       <div className="p-4 space-y-4 bg-content1">
-                        {/* 限速、连接数限制、流量控制 - 同一行 */}
-                        <div className="grid grid-cols-3 gap-2 mb-2">
+                        {/* 第一行：速度限制、已用流量、流量限制 */}
+                        <div className={`grid ${isEdit && isAdmin ? "grid-cols-3" : "grid-cols-2"} gap-2 mb-2`}>
                           <SpeedLimitConfigField
                             maxSpeed={currentTunnelCeilingSpeed}
                             readOnly={currentEffectiveSpeedLimit > 0}
@@ -7251,6 +7329,16 @@ export default function ForwardPage() {
                               }))
                             }
                           />
+                          {isEdit && isAdmin && (
+                            <UsedTrafficField
+                              dirty={ruleUsedTrafficDirty}
+                              value={displayedUsedTraffic}
+                              onChange={(val) => {
+                                setRuleUsedTrafficDirty(true);
+                                setRuleUsedTraffic(val);
+                              }}
+                            />
+                          )}
                           <TrafficLimitField
                             value={form.trafficLimit}
                             onChange={(val) =>
@@ -7260,6 +7348,9 @@ export default function ForwardPage() {
                               }))
                             }
                           />
+                        </div>
+                        {/* 第二行：连接数限制、创建日期、有效期 */}
+                        <div className={`grid ${isEdit ? "grid-cols-3" : "grid-cols-2"} gap-2 mb-2`}>
                           <ConnectionLimitField
                             value={form.maxConnections}
                             onChange={(val) =>
@@ -7269,9 +7360,34 @@ export default function ForwardPage() {
                               }))
                             }
                           />
+                          {isEdit && (
+                            <div className="space-y-2">
+                              <DatePicker
+                                showMonthAndYearPickers
+                                description="规则实际创建时间"
+                                label="创建日期"
+                                value={timestampToCalendarDate(form.createdTime ?? null)}
+                                onChange={(date) => {
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    createdTime: calendarDateToTimestamp(date),
+                                  }));
+                                }}
+                              />
+                            </div>
+                          )}
+                          <ExpiryTimeField
+                            value={form.expiryTime}
+                            onChange={(val) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                expiryTime: val,
+                              }))
+                            }
+                          />
                         </div>
-                        <div className={`grid ${isEdit ? "grid-cols-3" : "grid-cols-2"} gap-2 mb-2`}>
-                          {/* 监听ip */}
+                        {/* 第三行：监听IP */}
+                        <div className="grid grid-cols-3 gap-2 mb-2">
                           <Select
                             description={
                               isCurrentTunnelMultiEntrance
@@ -7315,33 +7431,6 @@ export default function ForwardPage() {
                               <SelectItem key={ip}>{ip}</SelectItem>
                             ))}
                           </Select>
-                          {/* 创建日期（编辑时可改） */}
-                          {isEdit && (
-                            <div className="space-y-2">
-                              <DatePicker
-                                showMonthAndYearPickers
-                                description="规则实际创建时间"
-                                label="创建日期"
-                                value={timestampToCalendarDate(form.createdTime ?? null)}
-                                onChange={(date) => {
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    createdTime: calendarDateToTimestamp(date),
-                                  }));
-                                }}
-                              />
-                            </div>
-                          )}
-                          {/* 有效期 */}
-                          <ExpiryTimeField
-                            value={form.expiryTime}
-                            onChange={(val) =>
-                              setForm((prev) => ({
-                                ...prev,
-                                expiryTime: val,
-                              }))
-                            }
-                          />
                         </div>
                       </div>
                     )}
@@ -9293,6 +9382,34 @@ function TrafficLimitField({
         value={value > 0 ? value.toString() : ""}
         variant="bordered"
         onChange={handleChange}
+      />
+    </div>
+  );
+}
+// ─── Used Traffic Field (admin edit only) ──────────────────────────────────
+function UsedTrafficField({
+  value,
+  dirty,
+  onChange,
+}: {
+  value: string;
+  dirty: boolean;
+  onChange: (val: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <span className="text-sm font-medium text-foreground">
+        已用流量(GB)
+      </span>
+      <Input
+        description={`调整倍率时自动按比例折算；输入目标值按比例分配上下行${dirty ? "（保存后生效）" : ""}`}
+        min={0}
+        placeholder="0"
+        step="0.01"
+        type="number"
+        value={value}
+        variant="bordered"
+        onChange={(e) => onChange(e.target.value)}
       />
     </div>
   );

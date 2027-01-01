@@ -691,6 +691,7 @@ export interface ForwardMutationPayload {
   speedLimit?: number;
   maxConnections?: number;
   mode?: string;
+  usedTrafficBytes?: number;
 }
 
 export interface SpeedLimitMutationPayload {

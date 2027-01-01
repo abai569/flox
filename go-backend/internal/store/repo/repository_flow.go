@@ -640,6 +640,7 @@ func (r *Repository) GetForwardRecord(forwardID int64) (*model.ForwardRecord, er
 		InFlow:            f.InFlow,
 		OutFlow:           f.OutFlow,
 		FlowResetTime:     f.FlowResetTime,
+		TrafficRatio:      f.TrafficRatio,
 	}
 	if strings.TrimSpace(fr.Strategy) == "" {
 		fr.Strategy = "fifo"
